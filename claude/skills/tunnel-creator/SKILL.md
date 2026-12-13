@@ -72,8 +72,9 @@ description: "Збирає автоворонки (тунелі) на платф
 
 ### 5. Валідація
 
-Нуль `errors` = можна комітити. Попередження `UNREACHABLE_BLOCK` часто
-легітимне — див. «Пастки» §7.
+Нуль `errors` = можна комітити. `UNREACHABLE_BLOCK` означає справжній
+осиротілий блок (на старому сервері можливий хибний спрацьовуй для цілей
+`actions` — див. «Пастки» §7).
 
 ---
 
@@ -130,6 +131,10 @@ BUTTON_TUNNEL_BLOCK  from_button_id → to_tunnel_block_id
   "allowed_days_of_week": ["MON","TUE","WED","THU","FRI","SAT","SUN"],
   "time_zone": 3 }
 ```
+
+`allowed_lateness_in_seconds` зберігається лише для типу `ON_DATE`; для
+`WITH_DELAY_IN_ALLOWED_TIME` його очищає сервер — так задумано, не баг (див.
+`delay_fields_note` у `get_vocabulary`, якщо є).
 
 Секунди від опівночі: `години*3600 + хвилини*60`. 09:45=35100, 18:00=64800,
 19:20=69600, 21:10=76200.
@@ -189,10 +194,13 @@ FILTER маршрутизує за обʼєктом person-filter — скаля
   "success_message_text": "Приємно познайомитись 🤝",
   "error_message_text": "Напишіть, будь ласка, імʼя текстом 👇",
   "save_to_custom_field_id": "<field_id>",
-  "time_to_wait_for_response": 900000,
+  "time_to_wait_for_response": 900,
   "actions": [{ "status": "EXPIRED", "type": "START",
                 "tunnel_id": "<tunnel>", "tunnel_block_id": "<блок переуточнення>" }] }
 ```
+
+`time_to_wait_for_response` — у **секундах**, 15..86400, типово 900. Формат
+`actions` і межі описує `request_info_note` у `get_vocabulary` (якщо є).
 
 `content_type` під зміст: `PHONE`, `NUMBER`, `EMAIL`, `DATE`, `KEYWORD` —
 впливає на валідацію відповіді.
@@ -209,7 +217,8 @@ Q3 ──(EXPIRED через 15 хв)──▶ 🔵 «Без відповіді 
                                     └──────────▶ Q3
 ```
 
-Кнопка «Повторно» має бути типу **SUBSCRIBE** і вказувати на LGT, привʼязаний до
+Гілка підвішується через `actions` (EXPIRED) — див. «Пастки» §3. Кнопка
+«Повторно» має бути типу **SUBSCRIBE** і вказувати на LGT, привʼязаний до
 блоку питання. FORWARD з relation тут не спрацює. Отже на кожне питання потрібен
 свій LGT з `tunnel_block_id` = блок питання.
 
@@ -381,8 +390,9 @@ window.leeloo_additional_fields = {
 
 ### 1. SUBSCRIBE: `data` — це traffic source
 
-`get_vocabulary` каже `SUBSCRIBE: "the tunnel ObjectId"`. **Неправда.** І id
-тунелю, і id LGT дають зламаний UI: `Cannot read properties of null (reading
+Нова версія `get_vocabulary` описує це правильно (`subscribe_button_note`) —
+слідуй їй. Старий словник казав `SUBSCRIBE: "the tunnel ObjectId"` — це
+неправда. І id тунелю, і id LGT дають зламаний UI: `Cannot read properties of null (reading
 'leadgentool_id')` і порожній селект «Select LGT».
 
 Фронтенд робить приблизно `trafficSources.find(s => s.id === button.data).leadgentool_id`,
@@ -403,23 +413,24 @@ create_leadgentool({...})
 але timestamp-префікс ObjectId відрізняється, якщо створення перетнуло межу
 секунди. На шести LGT два id вгадались би неправильно.
 
-### 2. `e-request-info`: реальний whitelist
+### 2. `e-request-info`: поля
 
-Словник згадує 6 полів, бекенд приймає 14: `class`, `text`, `content_type`,
-`button_text`, `success_message_text`, `error_message_text`,
-`save_to_custom_field_id`, `actions`, `dont_save_response_to_card`,
-`time_to_wait_for_response`, `is_silent`, `dont_forward_utms`, `dont_parse_links`,
-`protect_content`.
+Якщо `get_vocabulary` містить `message_element_types['e-request-info']` з повним
+списком і `request_info_note` — довіряй їм. Приймаються (окрім базових `class`,
+`text`, `content_type`, `button_text`, `success_message_text`,
+`error_message_text`, `save_to_custom_field_id`): `actions`,
+`request_expired_message_text`, `mark_response_as_read`,
+`time_to_wait_for_response`, `dont_save_response_to_card`, `message_tag`,
+`is_silent`, `dont_forward_utms`, `dont_parse_links`, `protect_content`.
 
 `buttons` і `buttons_orientation` тут **не приймаються** (на відміну від `e-text`).
-
-Поля «Повідомлення у разі відсутності відповіді», яке UI показує обовʼязковим,
-**у моделі не існує** — перевірено ~160 кандидатів імен. Замість нього працює
-EXPIRED-дія на окремий блок.
+Повідомлення «у разі відсутності відповіді» — це `request_expired_message_text`.
+На старішому словнику (без цих полів) це не привід вважати поле неіснуючим:
+перевір записом і перечитай обʼєкт (§4).
 
 ### 3. Гілка «не відповів» — через `actions`
 
-Обидві UI-дії — це один масив всередині елемента:
+Формат задокументовано в `request_info_note`:
 
 ```json
 "actions": [
@@ -428,26 +439,28 @@ EXPIRED-дія на окремий блок.
 ]
 ```
 
-`status` приймає **рівно два** значення: `SUCCESS` | `EXPIRED`. `type` — **рівно
-два**: `START` | `STOP`. `ADD_TAGS` тут не працює, це інший формат. Обидва
-`tunnel_id` і `tunnel_block_id` обовʼязкові.
+`status`: `SUCCESS` | `EXPIRED`; `type`: `START` | `STOP`. Усі чотири поля
+(`status`, `type`, `tunnel_id`, `tunnel_block_id`) обовʼязкові. `ADD_TAGS` тут не
+працює.
 
-**Обережно з SUCCESS:** якщо основний перехід уже зроблено relations, не додавай
-ще й `SUCCESS`-дію — людину просуне двічі.
+**Спостереження (на сервері не перевірено):** якщо основний перехід уже зроблено
+relations, `SUCCESS`-дія, схоже, просуває людину вдруге — не додавай її зайвий раз.
 
 ### 4. Мовчазне відкидання полів
 
-LIVR не лається на невідомі ключі — просто викидає. Успішна відповідь **не
-означає**, що поле збереглося. Помилка приходить лише на *відоме* поле з поганим
-значенням — і вона інформативна, часто містить enum допустимих.
+Невідомі ключі LIVR викидає без помилки. Сервер частково це виправив: інструменти
+запису повертають `dropped_fields` / `*_CONTENT_DROPPED` — **спершу дивись їх**.
+Старий сервер їх не повертає, тоді успіх відповіді не означає, що поле
+збереглося. Помилка приходить лише на *відоме* поле з поганим значенням.
 
-Розвідка: записати пачку кандидатів одним запитом, потім прочитати обʼєкт і
-подивитись, які вижили. **Після нетипового запису завжди перечитуй обʼєкт.**
+Те, що `dropped_fields` не покриває, і нетипові записи — перечитуй обʼєктом.
 
-### 5. `allowed_lateness_in_seconds` не персиститься
+### 5. `allowed_lateness_in_seconds` — не баг
 
-У `WITH_DELAY_IN_ALLOWED_TIME` приймається схемою, але завжди повертається
-`null`. Вікно працює, «допустиме запізнення» — ні. Треба — виставляй у UI.
+Зберігається лише для `ON_DATE`; для `WITH_DELAY_IN_ALLOWED_TIME` очищається
+навмисно (`delay_fields_note`, `update_block_delay`). Не намагайся його
+«допиляти» і не шукай обхідних шляхів — використовуй `ON_DATE`, якщо потрібне
+допустиме запізнення.
 
 ### 6. `update_*` замінюють цілі піддокументи
 
@@ -457,26 +470,34 @@ LIVR не лається на невідомі ключі — просто ви�
 | `update_button` | **уся кнопка**: не передав `active` → стане `true` |
 | `update_leadgentool` | `settings` цілком, `blocks` — повна заміна масиву |
 
-Порядок: **прочитай → зміни потрібне → віддай усе назад.** Для LGT: міняєш
+Описи інструментів (`update_button`, `update_leadgentool`, `update_block_message`)
+тепер це відображають. Порядок: **прочитай → зміни потрібне → віддай усе назад.** Для LGT: міняєш
 тільки `blocks` — **не передавай `settings` взагалі**, так вони збережуться самі.
 
-### 7. `UNREACHABLE_BLOCK` — не завжди помилка
+### 7. `UNREACHABLE_BLOCK` — реальний осиротілий блок
 
-Досяжність рахується тільки по relations. Законно «недосяжні»: NOTE-блоки
-(стікери), блоки-приймачі EXPIRED-дій (досяжні в рантаймі, але не через ребро).
-LEADGENTOOL-блоки вважаються коренями входу і не репортяться.
+`validate_tunnel` / `preview_plan` рахують `START`-дію `e-request-info`
+(`SUCCESS` чи `EXPIRED`) як ребро потоку: її `tunnel_block_id` досяжний. `STOP`-дія
+ребром **не є**. Дія на неіснуючий блок репортиться як `DANGLING_EDGE`. Декоративні
+NOTE-блоки без вихідних ребер і приєднані LEADGENTOOL-блоки сервер пропускає. Отже
+`UNREACHABLE_BLOCK` тепер означає справжнього сироту — додай ребро або видали блок.
 
-Не малюй ребра, щоб «полагодити» попередження — зіпсуєш логіку. Поясни користувачу.
+**Якщо сервер без цього виправлення** (прод до виходу release-0.83.0): блок,
+досяжний лише через `START`-дію, може все ще репортитись — це єдине попередження,
+яке можна ігнорувати. Будь-яке інше — реальна проблема.
+
+Не малюй ребра, щоб «полагодити» хибне попередження — зіпсуєш логіку.
 
 ### 8. Медіа: URL, а не байти
 
-Три шляхи: файл на CDN → url як є; локальний → `upload_file` з base64;
-`create_upload_url` + PUT у S3 — **у пісочниці не працює**, проксі ріже вихід у
-мережу (`HTTP 403 from proxy after CONNECT`). Не витрачай час, іди через base64.
+`upload_file` приймає **лише https `source_url`** (base64 не підтримується).
+Файл уже на CDN/https → віддай url як є. Локальний файл → `create_upload_url`
+(якщо інструмент є на сервері): отримай підписаний URL, залий байти через
+`curl -X PUT --upload-file ...`, далі використай отриманий файл.
 
-Base64 великого файлу не влазить у ліміт виводу bash. Стискай перед заливкою
-(`ffmpeg -i in.jpg -vf scale=1000:-1 -q:v 6 out.jpg`, ціль ~30–50 КБ для
-лендінгової картинки) і роби це в субагенті, щоб блоб не осідав у головному контексті.
+Якщо пісочниця не дістає до upload URL (`HTTP 403 from proxy after CONNECT`) —
+це обмеження клієнта, не сервера. Не витрачай час: попроси користувача залити
+файл самому або дати https-посилання.
 
 ### 9. `401 SESSION_EXPIRED`
 
